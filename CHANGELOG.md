@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to **proto_esp32_s3** are documented in this file.
+All notable changes to **magnetometer_node** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
@@ -21,7 +21,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- The logger takes `ESP32-S3_Libraries` from GitHub branch `feat-imu-gnss-appble`.
+- The tree keeps the QMC5883P, the microSD card, and Wi-Fi. BLE, the display, and the other sensors are gone.
+- The logger takes `ESP32-S3_Libraries` from GitHub branch `dev`.
 - The QMC5883P stays in suspend after boot. `start` writes the selected measure mode. `stop` writes suspend.
 - A missing microSD card does not stop the sensor or the SoftAP. Later card calls do nothing.
 - The SoftAP stays off for 3 seconds after boot. The default transmit power is 8 dBm.
@@ -44,7 +45,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - The pin map moved to the magnetometer and microSD layout.
-- The NimBLE example stays in the tree.
+- The pin map is the magnetometer and microSD layout. The NimBLE example is not in this tree.
 
 ## [2026-08-26]
 

@@ -455,10 +455,12 @@ static void sampleTask(void* arg)
             esp_task_wdt_reset();
             continue;
         }
+
         serviceNow();
         if (!s_running) {
             continue;
         }
+        
         readOnce();
         if (s_running) {
             autoSyncIfDue();

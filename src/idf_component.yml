@@ -1,3 +1,3 @@
-## IDF Component Manager dependencies for proto_esp32_s3
+## IDF Component Manager dependencies for magnetometer_node
 dependencies:
   espressif/esp-dsp: "^1.6.0"
