@@ -21,6 +21,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `mag_tcp` runs on core 0. `mag_sample` runs on core 1.
+- `log_mode` is `operative` or `tester`. The default is `operative`.
+- Operative `start` stops the radio. Tester `start` keeps the radio.
+- The card stores `mag.bin` and `fft.bin`. `tool/bin_to_csv.py` writes CSV later.
 - The tree keeps the QMC5883P, the microSD card, and Wi-Fi. BLE, the display, and the other sensors are gone.
 - The logger takes `ESP32-S3_Libraries` from GitHub branch `dev`.
 - The QMC5883P stays in suspend after boot. `start` writes the selected measure mode. `stop` writes suspend.

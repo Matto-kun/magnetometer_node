@@ -40,6 +40,10 @@ struct app_cmd_t {
     bool has_full_rate = false;
     /** True when the TCP task keeps every raw sample. */
     bool full_rate = false;
+    /** True when the map has the log_mode key. */
+    bool has_log_mode = false;
+    /** True for operative mode. False for tester mode. */
+    bool operative = true;
 };
 
 struct app_cfg_rsp_t {
@@ -87,6 +91,12 @@ esp_err_t app_mag_init(void);
  * @return ESP_OK when a reply arrives. ESP_ERR_TIMEOUT when the task does not answer.
  */
 esp_err_t app_mag_request(const app_cmd_t& cmd, app_cfg_rsp_t& rsp);
+
+/**
+ * @brief Take a one-shot request to stop Wi-Fi after the start reply.
+ * @return True once after an operative start.
+ */
+bool app_mag_consume_wifi_stop(void);
 
 /** @brief Take one queued sample. ESP_ERR_TIMEOUT when the queue is empty. */
 esp_err_t app_mag_pop_sample(mag_sample_msg_t& out);

@@ -370,6 +370,18 @@ esp_err_t app_cbor_decode_cmd(const uint8_t* data, size_t len, app_cmd_t& out)
             out.range_ga = static_cast<float>(range);
             continue;
         }
+        if (strcmp(key, "log_mode") == 0) {
+            char mode_text[16];
+            ESP_RETURN_ON_ERROR(readTextAt(rd, mode_text, sizeof(mode_text)), TAG, "log_mode");
+            if (strcmp(mode_text, "operative") == 0) {
+                out.has_log_mode = true;
+                out.operative = true;
+            } else if (strcmp(mode_text, "tester") == 0) {
+                out.has_log_mode = true;
+                out.operative = false;
+            }
+            continue;
+        }
         if (strcmp(key, "full_rate") == 0) {
             bool full_rate = false;
             ESP_RETURN_ON_ERROR(readBool(rd, full_rate), TAG, "full_rate");

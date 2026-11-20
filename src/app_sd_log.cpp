@@ -1,6 +1,6 @@
 /**
  * @file        app_sd_log.cpp
- * @brief       Session CSV writer for mag samples and FFT rows
+ * @brief       Session binary writer for mag samples and FFT records
  */
 
 #include "app_sd_log.hpp"
@@ -18,9 +18,24 @@
 static const char* TAG = "APP_SD";
 static constexpr size_t kDirLen = 32U;
 static constexpr size_t kPathLen = 48U;
-static constexpr size_t kMagCsvLineCap = 64U;
-static constexpr size_t kMagCsvBurstLines = 16U;
-static constexpr size_t kMagCsvBurstBytes = kMagCsvLineCap * kMagCsvBurstLines;
+struct mag_rec_t {
+    uint32_t t_ms;
+    float x_ut;
+    float y_ut;
+    float z_ut;
+    float rate_hz;
+};
+
+struct fft_rec_hdr_t {
+    uint32_t t_ms;
+    float rate_hz;
+    uint16_t bins;
+    uint16_t reserved;
+};
+
+static constexpr size_t kMagBurstCount = 16U;
+static_assert(sizeof(mag_rec_t) == 20U, "mag record size");
+static_assert(sizeof(fft_rec_hdr_t) == 12U, "fft header size");
 
 static SdCard s_card(proto_cfg::makeSdCfg());
 static bool s_card_present = false;
@@ -29,26 +44,25 @@ static FILE* s_fft = nullptr;
 static char s_dir[kDirLen] = {};
 static uint32_t s_samples = 0U;
 // Internal DRAM (BSS). Do not allocate this buffer on the heap or in PSRAM.
-static char s_mag_burst[kMagCsvBurstBytes];
-static size_t s_mag_burst_used = 0U;
-static uint8_t s_mag_burst_lines = 0U;
+static mag_rec_t s_mag_burst[kMagBurstCount];
+static uint8_t s_mag_burst_count = 0U;
 
 // Write the RAM block to the FILE buffer. app_sd_sync flushes that buffer.
 static esp_err_t writeMagBurstFile(void)
 {
-    if (s_mag_burst_used == 0U) {
+    if (s_mag_burst_count == 0U) {
         return ESP_OK;
     }
     if (s_mag == nullptr) {
         return ESP_ERR_INVALID_STATE;
     }
-    const size_t wrote = fwrite(s_mag_burst, 1U, s_mag_burst_used, s_mag);
-    if (wrote != s_mag_burst_used) {
+    const size_t bytes = sizeof(mag_rec_t) * s_mag_burst_count;
+    const size_t wrote = fwrite(s_mag_burst, 1U, bytes, s_mag);
+    if (wrote != bytes) {
         ESP_LOGW(TAG, "mag burst write failed");
         return ESP_FAIL;
     }
-    s_mag_burst_used = 0U;
-    s_mag_burst_lines = 0U;
+    s_mag_burst_count = 0U;
     return ESP_OK;
 }
 
@@ -69,31 +83,20 @@ static esp_err_t fsyncFile(FILE* file)
 
 static esp_err_t writeMagBurst(uint32_t t_ms, float x_ut, float y_ut, float z_ut, float rate_hz)
 {
-    const bool full = s_mag_burst_lines >= kMagCsvBurstLines;
-    const bool tight = (kMagCsvBurstBytes - s_mag_burst_used) < kMagCsvLineCap;
-    if (full || tight) {
+    if (s_mag_burst_count >= kMagBurstCount) {
         const esp_err_t err = writeMagBurstFile();
         if (err != ESP_OK) {
             return err;
         }
     }
-
-    const size_t room = kMagCsvBurstBytes - s_mag_burst_used;
-    const int wrote = snprintf(
-        s_mag_burst + s_mag_burst_used,
-        room,
-        "%lu,%.4f,%.4f,%.4f,%.4f\n",
-        static_cast<unsigned long>(t_ms),
-        static_cast<double>(x_ut),
-        static_cast<double>(y_ut),
-        static_cast<double>(z_ut),
-        static_cast<double>(rate_hz));
-    if (wrote < 0 || static_cast<size_t>(wrote) >= room) {
-        return ESP_FAIL;
-    }
-    s_mag_burst_used += static_cast<size_t>(wrote);
-    s_mag_burst_lines++;
-    if (s_mag_burst_lines >= kMagCsvBurstLines) {
+    mag_rec_t& rec = s_mag_burst[s_mag_burst_count];
+    rec.t_ms = t_ms;
+    rec.x_ut = x_ut;
+    rec.y_ut = y_ut;
+    rec.z_ut = z_ut;
+    rec.rate_hz = rate_hz;
+    s_mag_burst_count++;
+    if (s_mag_burst_count >= kMagBurstCount) {
         return writeMagBurstFile();
     }
     return ESP_OK;
@@ -159,25 +162,34 @@ esp_err_t app_sd_start_session(void)
     writeSeq(seq + 1U);
 
     char path[kPathLen];
-    snprintf(path, sizeof(path), "%s/mag.csv", s_dir);
-    s_mag = fopen(path, "w");
+    snprintf(path, sizeof(path), "%s/mag.bin", s_dir);
+    s_mag = fopen(path, "wb");
     if (s_mag == nullptr) {
         ESP_LOGE(TAG, "open %s failed", path);
         return ESP_FAIL;
     }
-    fprintf(s_mag, "t_ms,x_uT,y_uT,z_uT,rate_hz\n");
+    if (fwrite("MAGBIN01", 1U, 8U, s_mag) != 8U) {
+        fclose(s_mag);
+        s_mag = nullptr;
+        return ESP_FAIL;
+    }
 
-    snprintf(path, sizeof(path), "%s/fft.csv", s_dir);
-    s_fft = fopen(path, "w");
+    snprintf(path, sizeof(path), "%s/fft.bin", s_dir);
+    s_fft = fopen(path, "wb");
     if (s_fft == nullptr) {
         ESP_LOGE(TAG, "open %s failed", path);
         fclose(s_mag);
         s_mag = nullptr;
         return ESP_FAIL;
     }
-    fprintf(s_fft, "t_ms,bin,freq_hz,mx,my,mz,mabs\n");
-    s_mag_burst_used = 0U;
-    s_mag_burst_lines = 0U;
+    if (fwrite("FFTBIN01", 1U, 8U, s_fft) != 8U) {
+        fclose(s_fft);
+        fclose(s_mag);
+        s_fft = nullptr;
+        s_mag = nullptr;
+        return ESP_FAIL;
+    }
+    s_mag_burst_count = 0U;
     s_samples = 0U;
     ESP_LOGI(TAG, "session %s open", s_dir);
     return ESP_OK;
@@ -191,33 +203,11 @@ esp_err_t app_sd_write_mag(uint32_t t_ms, float x_ut, float y_ut, float z_ut, fl
     if (s_mag == nullptr) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (rate_hz > proto_cfg::kMagRate200Hz) {
-        const esp_err_t err = writeMagBurst(t_ms, x_ut, y_ut, z_ut, rate_hz);
-        if (err != ESP_OK) {
-            return err;
-        }
-        s_samples++;
-        return ESP_OK;
-    }
-    if (s_mag_burst_used > 0U) {
-        const esp_err_t err = writeMagBurstFile();
-        if (err != ESP_OK) {
-            return err;
-        }
-    }
-    const int wrote = fprintf(s_mag, "%lu,%.4f,%.4f,%.4f,%.4f\n",
-                              static_cast<unsigned long>(t_ms),
-                              static_cast<double>(x_ut),
-                              static_cast<double>(y_ut),
-                              static_cast<double>(z_ut),
-                              static_cast<double>(rate_hz));
-    if (wrote < 0) {
-        return ESP_FAIL;
+    const esp_err_t err = writeMagBurst(t_ms, x_ut, y_ut, z_ut, rate_hz);
+    if (err != ESP_OK) {
+        return err;
     }
     s_samples++;
-    if ((s_samples % kMagCsvBurstLines) == 0U) {
-        fflush(s_mag);
-    }
     return ESP_OK;
 }
 
@@ -236,21 +226,19 @@ esp_err_t app_sd_write_fft(uint32_t t_ms,
         mz == nullptr || mabs == nullptr) {
         return ESP_ERR_INVALID_STATE;
     }
-    const float df = rate_hz / static_cast<float>(proto_cfg::kMagFftN);
-    for (uint16_t bin = 0U; bin < bins; ++bin) {
-        const float freq = df * static_cast<float>(bin);
-        const int wrote = fprintf(
-            s_fft, "%lu,%u,%.5f,%.5f,%.5f,%.5f,%.5f\n",
-            static_cast<unsigned long>(t_ms),
-            static_cast<unsigned>(bin),
-            static_cast<double>(freq),
-            static_cast<double>(mx[bin]),
-            static_cast<double>(my[bin]),
-            static_cast<double>(mz[bin]),
-            static_cast<double>(mabs[bin]));
-        if (wrote < 0) {
-            return ESP_FAIL;
-        }
+    fft_rec_hdr_t hdr = {};
+    hdr.t_ms = t_ms;
+    hdr.rate_hz = rate_hz;
+    hdr.bins = bins;
+    if (fwrite(&hdr, 1U, sizeof(hdr), s_fft) != sizeof(hdr)) {
+        return ESP_FAIL;
+    }
+    const size_t axis_bytes = sizeof(float) * bins;
+    if (fwrite(mx, 1U, axis_bytes, s_fft) != axis_bytes ||
+        fwrite(my, 1U, axis_bytes, s_fft) != axis_bytes ||
+        fwrite(mz, 1U, axis_bytes, s_fft) != axis_bytes ||
+        fwrite(mabs, 1U, axis_bytes, s_fft) != axis_bytes) {
+        return ESP_FAIL;
     }
     return ESP_OK;
 }
@@ -300,8 +288,7 @@ void app_sd_stop_session(void)
         fclose(s_mag);
         s_mag = nullptr;
     }
-    s_mag_burst_used = 0U;
-    s_mag_burst_lines = 0U;
+    s_mag_burst_count = 0U;
     if (s_fft != nullptr) {
         fclose(s_fft);
         s_fft = nullptr;
@@ -309,6 +296,6 @@ void app_sd_stop_session(void)
     if (s_dir[0] == '\0') {
         return;
     }
-    ESP_LOGI(TAG, "session %s/mag.csv %s/fft.csv samples=%lu",
+    ESP_LOGI(TAG, "session %s/mag.bin %s/fft.bin samples=%lu",
              s_dir, s_dir, static_cast<unsigned long>(s_samples));
 }

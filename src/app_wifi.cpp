@@ -31,6 +31,9 @@ static constexpr uint16_t kWifiRawDivMax = 1000U;
 
 static uint16_t s_raw_div = 1U;
 static uint16_t s_raw_count = 0U;
+static volatile bool s_stop_req = false;
+static int s_listen_fd = -1;
+static TaskHandle_t s_tcp_task = nullptr;
 
 static uint16_t rawKeepDiv(float odr_hz)
 {
@@ -161,14 +164,17 @@ static void handlePayload(int fd, const uint8_t* data, size_t len)
         ESP_LOGW(TAG, "command timeout");
         return;
     }
-    if (cmd.kind != eAppCmd::eCmdConfig && cmd.kind != eAppCmd::eCmdSave) {
-        return;
+    const bool stop_wifi = app_mag_consume_wifi_stop();
+    if (cmd.kind == eAppCmd::eCmdConfig || cmd.kind == eAppCmd::eCmdSave ||
+        cmd.kind == eAppCmd::eCmdStart) {
+        cbor_buf_t buf = {s_tx_mem, kTxCap, 0U};
+        if (app_cbor_encode_cfg(buf, rsp) == ESP_OK) {
+            (void)sendFrame(fd, buf);
+        }
     }
-    cbor_buf_t buf = {s_tx_mem, kTxCap, 0U};
-    if (app_cbor_encode_cfg(buf, rsp) != ESP_OK) {
-        return;
+    if (stop_wifi) {
+        (void)app_wifi_stop();
     }
-    (void)sendFrame(fd, buf);
 }
 
 static void serveClient(int fd)
@@ -180,6 +186,9 @@ static void serveClient(int fd)
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &rcv, sizeof(rcv));
 
     while (true) {
+        if (s_stop_req) {
+            break;
+        }
         esp_task_wdt_reset();
         if (drainQueues(fd) != ESP_OK) {
             break;
@@ -235,42 +244,42 @@ static void tcpTask(void* arg)
         ESP_LOGW(TAG, "wdt add: %s", esp_err_to_name(wdt_err));
     }
 
-    const int listen_fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (listen_fd < 0) {
+    s_listen_fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s_listen_fd < 0) {
         ESP_LOGE(TAG, "TCP listen FAILED");
         parkTask();
     }
     int yes = 1;
-    setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+    setsockopt(s_listen_fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
 
     sockaddr_in addr = {};
     addr.sin_family = AF_INET;
     addr.sin_port = htons(proto_cfg::kWifiTcpPort);
     addr.sin_addr.s_addr = htonl(INADDR_ANY);
-    if (bind(listen_fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+    if (bind(s_listen_fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
         ESP_LOGE(TAG, "TCP listen FAILED");
         parkTask();
     }
-    if (listen(listen_fd, 1) != 0) {
+    if (listen(s_listen_fd, 1) != 0) {
         ESP_LOGE(TAG, "TCP listen FAILED");
         parkTask();
     }
     ESP_LOGI(TAG, "TCP listen on port %u",
              static_cast<unsigned>(proto_cfg::kWifiTcpPort));
 
-    while (true) {
+    while (!s_stop_req) {
         esp_task_wdt_reset();
         fd_set rfds;
         FD_ZERO(&rfds);
-        FD_SET(listen_fd, &rfds);
+        FD_SET(s_listen_fd, &rfds);
         timeval tv = {};
         tv.tv_sec = 1;
         tv.tv_usec = 0;
-        const int sel = select(listen_fd + 1, &rfds, nullptr, nullptr, &tv);
+        const int sel = select(s_listen_fd + 1, &rfds, nullptr, nullptr, &tv);
         if (sel <= 0) {
             continue;
         }
-        const int client = accept(listen_fd, nullptr, nullptr);
+        const int client = accept(s_listen_fd, nullptr, nullptr);
         if (client < 0) {
             continue;
         }
@@ -279,6 +288,16 @@ static void tcpTask(void* arg)
         close(client);
         ESP_LOGI(TAG, "TCP client closed");
     }
+
+    if (s_listen_fd >= 0) {
+        close(s_listen_fd);
+        s_listen_fd = -1;
+    }
+    (void)esp_wifi_stop();
+    ESP_LOGI(TAG, "Wi-Fi stopped");
+    esp_task_wdt_delete(nullptr);
+    s_tcp_task = nullptr;
+    vTaskDelete(nullptr);
 }
 
 static esp_err_t startRadio(void)
@@ -329,8 +348,19 @@ static esp_err_t startRadio(void)
 esp_err_t app_wifi_start(void)
 {
     ESP_RETURN_ON_ERROR(startRadio(), TAG, "radio");
-    if (xTaskCreate(tcpTask, "mag_tcp", 8192, nullptr, 5, nullptr) != pdPASS) {
+    s_stop_req = false;
+    if (xTaskCreatePinnedToCore(tcpTask, "mag_tcp", 8192, nullptr, 5, &s_tcp_task,
+                                 proto_cfg::kCoreWifi) != pdPASS) {
         return ESP_ERR_NO_MEM;
+    }
+    return ESP_OK;
+}
+
+esp_err_t app_wifi_stop(void)
+{
+    s_stop_req = true;
+    if (s_listen_fd >= 0) {
+        shutdown(s_listen_fd, SHUT_RDWR);
     }
     return ESP_OK;
 }

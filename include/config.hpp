@@ -85,6 +85,11 @@ enum class eWifiTxPower : int8_t {
 /** Radio stays off for this time so the supply capacitors can charge. */
 static constexpr uint32_t kWifiStartDelayMs = 3000U;
 
+/** Wi-Fi stack core. The TCP task stays on this core. */
+static constexpr int kCoreWifi = 0;
+/** Sample core. It stays free of the Wi-Fi stack. */
+static constexpr int kCoreLog = 1;
+
 /** Selected SoftAP power. Change this line before a new flash. */
 static constexpr eWifiTxPower kWifiTxPower = eWifiTxPower::eWifiTx20Dbm;
 

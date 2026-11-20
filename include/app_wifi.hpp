@@ -15,6 +15,14 @@
 esp_err_t app_wifi_start(void);
 
 /**
+ * @brief Ask the TCP task to stop the radio and exit.
+ * @return ESP_OK when the stop request is stored.
+ * @note The TCP task closes the socket, stops the radio, and deletes itself.
+ *       A reboot is required before Wi-Fi can start again.
+ */
+esp_err_t app_wifi_stop(void);
+
+/**
  * @brief Tell if this raw sample should enter the TCP queue.
  * @param odr_hz Active output rate in hertz.
  * @param full_rate True when the TCP task keeps every raw sample.

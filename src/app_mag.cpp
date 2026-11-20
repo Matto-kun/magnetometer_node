@@ -58,6 +58,8 @@ static QueueHandle_t s_req_q = nullptr;
 static QueueHandle_t s_rsp_q = nullptr;
 
 static bool s_running = false;
+static bool s_operative = true;
+static bool s_wifi_stop_armed = false;
 static int64_t s_last_sync_us = 0;
 static bool s_sync_warned = false;
 static bool s_full_rate = false;
@@ -249,8 +251,17 @@ static bool syncIfRunning(app_cfg_rsp_t& rsp)
     return false;
 }
 
+static void storeLogMode(const app_cmd_t& cmd)
+{
+    if (!cmd.has_log_mode) {
+        return;
+    }
+    s_operative = cmd.operative;
+}
+
 static void applyCmd(const app_cmd_t& cmd, app_cfg_rsp_t& rsp)
 {
+    storeLogMode(cmd);
     if (!s_sensor_ok && cmd.kind != eAppCmd::eCmdStop && cmd.kind != eAppCmd::eCmdSave) {
         fillRsp(rsp, false);
         return;
@@ -273,6 +284,7 @@ static void applyCmd(const app_cmd_t& cmd, app_cfg_rsp_t& rsp)
         s_running = true;
         s_last_sync_us = esp_timer_get_time();
         s_sync_warned = false;
+        s_wifi_stop_armed = s_operative;
         fillRsp(rsp, true);
         return;
     }
@@ -515,7 +527,8 @@ static esp_err_t startSampleTask(void)
     if (q_err != ESP_OK) {
         return q_err;
     }
-    if (xTaskCreate(sampleTask, "mag_sample", 12288, nullptr, 6, nullptr) != pdPASS) {
+    if (xTaskCreatePinnedToCore(sampleTask, "mag_sample", 12288, nullptr, 6, nullptr,
+                                 proto_cfg::kCoreLog) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;
@@ -549,6 +562,15 @@ esp_err_t app_mag_init(void)
         return task_err;
     }
     return sensor_err;
+}
+
+bool app_mag_consume_wifi_stop(void)
+{
+    if (!s_wifi_stop_armed) {
+        return false;
+    }
+    s_wifi_stop_armed = false;
+    return true;
 }
 
 esp_err_t app_mag_request(const app_cmd_t& cmd, app_cfg_rsp_t& rsp)
