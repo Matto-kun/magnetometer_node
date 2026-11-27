@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The FreeRTOS tick is 1000 Hz. One tick lasts 1 ms.
 - `mag_tcp` runs on core 0. `mag_sample` runs on core 1.
 - `log_mode` is `operative` or `tester`. The default is `operative`.
 - Operative `start` stops the radio. Tester `start` keeps the radio.
