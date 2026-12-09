@@ -6,6 +6,28 @@ Open this file in VS Code. A Mermaid preview draws the figures.
 
 Evidence comes from `src/main.cpp`, `src/app_mag.cpp`, `src/app_wifi.cpp`, `src/app_sd_log.cpp`, and `include/config.hpp`. The source has no state enum.
 
+## Main task interaction
+
+`app_main` starts both tasks. Then it returns. `mag_sample` reads the sensor and writes the card. `mag_tcp` sends commands and takes frames.
+
+```mermaid
+flowchart LR
+  main["app_main"]
+  sample["mag_sample"]
+  tcp["mag_tcp"]
+  qmc["QMC5883P"]
+  card["microSD"]
+
+  main -->|start| sample
+  main -->|start| tcp
+  qmc -->|readGauss| sample
+  sample -->|mag.bin and fft.bin| card
+  sample -->|s_sample_q and s_fft_q| tcp
+  tcp -->|s_req_q| sample
+  sample -->|s_rsp_q| tcp
+  tcp -->|operative start| radio["radio off"]
+```
+
 ## Task overview
 
 `app_main` mounts the card, starts the sensor task, then starts the SoftAP. A Wi-Fi start failure stays in `park`. A missing card or a bad sensor does not block the radio.
