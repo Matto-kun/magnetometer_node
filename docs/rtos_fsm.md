@@ -6,6 +6,96 @@ Open this file in VS Code. A Mermaid preview draws the figures.
 
 Evidence comes from `src/main.cpp`, `src/app_mag.cpp`, `src/app_wifi.cpp`, `src/app_sd_log.cpp`, and `include/config.hpp`. The source has no state enum.
 
+## Contents
+
+- [Symbol index](#symbol-index)
+- [Main task interaction](#main-task-interaction)
+- [Task overview](#task-overview)
+- [Sample control](#sample-control)
+- [TCP control](#tcp-control)
+- [Task inventory](#task-inventory)
+- [Variables and IPC by task](#variables-and-ipc-by-task)
+- [State inventory](#state-inventory)
+- [Variables by state](#variables-by-state)
+- [Open points](#open-points)
+
+## Symbol index
+
+Each name below is a static symbol in the application sources. The access tables later in this file list who reads and who writes it.
+
+`s_mag` and `s_fft` exist in two files. The index gives both meanings.
+
+| Symbol | Meaning |
+|--------|---------|
+| `s_sample_q` | Queue of `mag_sample_msg_t`. `mag_sample` posts raw samples. `mag_tcp` takes them. |
+| `s_fft_q` | Queue of `mag_fft_msg_t`. `mag_sample` posts one FFT frame. `mag_tcp` takes every frame. |
+| `s_req_q` | Command queue of `app_cmd_t`. `mag_tcp` posts a command. `mag_sample` applies it. |
+| `s_rsp_q` | Reply queue of `app_cfg_rsp_t`. `mag_sample` posts the applied config. `mag_tcp` waits for it. |
+| `s_running` | False keeps the chip in suspend. True means the sample task measures. |
+| `s_operative` | True selects operative mode. A start in that mode stops the radio. False is tester mode. |
+| `s_full_rate` | True keeps every raw sample for TCP. False thins samples above `kMagRate200Hz`. |
+| `s_sensor_ok` | True after a good chip id. False rejects start and config. |
+| `s_wifi_stop_armed` | True after an operative start. `mag_tcp` clears the flag and stops the radio. |
+| `s_stop_req` | True tells `mag_tcp` to close the listen socket and stop Wi-Fi. |
+| `s_sync_warned` | True after one failed auto-sync log. A later success clears it. |
+| `s_card_present` | True when `/sdcard` is mounted. False makes card calls return `ESP_OK` and do no I/O. |
+| `s_cfg` | Active QMC5883P rate, range, and mode. |
+| `s_bus` | I2C object for the magnetometer. |
+| `s_mag` in `app_mag.cpp` | `Qmc5883p` driver object. |
+| `s_mag` in `app_sd_log.cpp` | Open `FILE` for `mag.bin`. |
+| `s_fft` in `app_sd_log.cpp` | Open `FILE` for `fft.bin`. |
+| `s_filled` | Sample count in the FFT window. The limit is `kMagFftN`. |
+| `s_win_x` | X-axis FFT window. The unit is µT. |
+| `s_win_y` | Y-axis FFT window. The unit is µT. |
+| `s_win_z` | Z-axis FFT window. The unit is µT. |
+| `s_win_abs` | Vector-length FFT window. Each point uses X, Y, and Z. |
+| `s_last_sync_us` | Time of the last card flush. The unit is microseconds. |
+| `s_raw_div` | Keep-one-of-N divider for raw TCP samples. |
+| `s_raw_count` | Raw samples since the last sample that `mag_tcp` keeps. |
+| `s_listen_fd` | TCP listen socket. The value `-1` means closed. |
+| `s_tcp_task` | Handle of `mag_tcp`. The task clears it before `vTaskDelete`. |
+| `s_rx` | One command payload. The capacity is `kMaxCmd`. |
+| `s_tx_mem` | One CBOR output frame. The capacity is `kTxCap`. |
+| `s_mag_burst` | RAM block of `mag_rec_t`. The writer fills `kMagBurstCount` records, then writes the block. |
+| `s_mag_burst_count` | Records stored in `s_mag_burst` and not yet written. |
+| `s_samples` | Magnetometer records accepted in the open session. |
+| `s_dir` | Session directory. The path form is `/sdcard/sNNNN`. |
+
+| Command | Meaning |
+|---------|---------|
+| `eCmdConfig` | Apply rate, range, `full_rate`, or `log_mode`. |
+| `eCmdStart` | Open the session and enter measure mode. |
+| `eCmdStop` | Enter suspend and close the session. |
+| `eCmdSave` | Flush both open files. The session stays open. |
+| `eCmdNone` | The command text is unknown. The decoder rejects the map. |
+
+| Constant | Meaning |
+|----------|---------|
+| `kSampleQueueLen` | Depth of `s_sample_q`. The value is 32. |
+| `kFftQueueLen` | Depth of `s_fft_q`. The value is 2. |
+| `kCmdQueueLen` | Depth of `s_req_q`. The value is 4. |
+| `kMagFftN` | FFT length. The value is 128 samples. |
+| `kMagFftBins` | Half of `kMagFftN`. The spectrum uses this bin count. |
+| `kMagRate200Hz` | Normal-mode output rate. |
+| `kMagRate1500Hz` | Continuous-mode output rate. |
+| `kMagRange2Ga` | Full-scale range of 2 gauss. |
+| `kMagRange8Ga` | Full-scale range of 8 gauss. This is the boot default. |
+| `kMagRange12Ga` | Full-scale range of 12 gauss. |
+| `kMagRange30Ga` | Full-scale range of 30 gauss. |
+| `kQmcPollTimeoutMs` | `readGauss` wait at 200 Hz. The value is 20 ms. |
+| `kQmcFastPollTimeoutMs` | `readGauss` wait at 1500 Hz. The value is 4 ms. |
+| `kSdAutoSyncMs` | Period between card flushes in measure mode. The value is 60000 ms. |
+| `kWifiStartDelayMs` | Delay before the SoftAP starts. The value is 3000 ms. |
+| `kWifiTcpPort` | TCP listen port. The value is 3333. |
+| `kWifiRawKeepHz` | Target raw-frame rate when `s_full_rate` is false and the rate is above 200 Hz. |
+| `kWifiTxPower` | SoftAP transmit-power code. The selected value is `eWifiTx20Dbm`. |
+| `kCoreWifi` | Core for `mag_tcp`. The value is 0. |
+| `kCoreLog` | Core for `mag_sample`. The value is 1. |
+| `kMaxCmd` | Capacity of `s_rx`. The value is 256 bytes. |
+| `kTxCap` | Capacity of `s_tx_mem`. The value is 3072 bytes. |
+| `kMagBurstCount` | Records in `s_mag_burst`. The value is 16. |
+| `kPinMagDrdy` | DRDY GPIO number. The driver polls the status bit. No ISR is attached. |
+
 ## Main task interaction
 
 `app_main` starts both tasks. Then it returns. `mag_sample` reads the sensor and writes the card. `mag_tcp` sends commands and takes frames.

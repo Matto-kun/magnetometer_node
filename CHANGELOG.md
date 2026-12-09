@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- `docs/rtos_fsm.md` shows the task graph, a simple task interaction, the control flags, and the shared data.
+- `docs/rtos_fsm.md` shows the task graph, a simple task interaction, a symbol index, and the shared data.
 - The `config` command accepts `rate_hz` values 200 and 1500.
 - The same command accepts `range_ga` values 2, 8, 12, and 30.
 - The config reply still reports `odr_hz` and `gain_ga`.
