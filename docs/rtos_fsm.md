@@ -21,9 +21,17 @@ Evidence comes from `src/main.cpp`, `src/app_mag.cpp`, `src/app_wifi.cpp`, `src/
 
 ## Symbol index
 
-Each name below is a static symbol in the application sources. The access tables later in this file list who reads and who writes it.
+The first table lists the application tasks. The later tables list queues, flags, commands, and constants. The access tables in this file list who reads and who writes each symbol.
 
 `s_mag` and `s_fft` exist in two files. The index gives both meanings.
+
+| Task | Entry | Meaning |
+|------|-------|---------|
+| `app_main` | `app_main` | IDF main task. It mounts the card, starts `mag_sample`, then starts the SoftAP. A good start returns. A Wi-Fi start failure stays in `park`. |
+| `mag_sample` | `sampleTask` | Sample task on `kCoreLog`. Priority 6. Stack 12288. It reads the QMC5883P, writes the card, and applies commands. |
+| `mag_tcp` | `tcpTask` | TCP task on `kCoreWifi`. Priority 5. Stack 8192. It accepts one client, sends CBOR frames, and can stop the radio. |
+
+`park` is a loop on `app_main`. `parkTask` is a loop on `mag_tcp` after a listen failure. Neither call creates a new task.
 
 | Symbol | Meaning |
 |--------|---------|
